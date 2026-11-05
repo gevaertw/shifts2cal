@@ -1,0 +1,271 @@
+import { createHash } from 'node:crypto';
+
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const SHIFT_TYPES = ['Dag', 'Vroeg', 'Laat', 'Nacht'];
+const NON_WORKING_DAY = 'Thuis';
+
+function parseDate(value, label) {
+  if (typeof value !== 'string' || !DATE_PATTERN.test(value)) {
+    throw new Error(`${label} must use YYYY-MM-DD format`);
+  }
+
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    throw new Error(`${label} is not a valid calendar date`);
+  }
+  return date;
+}
+
+function dateString(date) {
+  return date.toISOString().slice(0, 10);
+}
+
+function addDays(date, count) {
+  return new Date(date.getTime() + count * DAY_MS);
+}
+
+function parseTime(value, label) {
+  if (typeof value !== 'string' || !TIME_PATTERN.test(value)) {
+    throw new Error(`${label} must use 24-hour HH:MM format`);
+  }
+  const [, hours, minutes] = TIME_PATTERN.exec(value);
+  return { hours: Number(hours), minutes: Number(minutes) };
+}
+
+function makeFormatter(timeZone) {
+  try {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23'
+    });
+  } catch {
+    throw new Error(`timeZone must be a valid IANA time zone: ${timeZone}`);
+  }
+}
+
+function localParts(formatter, instant) {
+  const parts = Object.fromEntries(
+    formatter
+      .formatToParts(instant)
+      .filter(({ type }) => type !== 'literal')
+      .map(({ type, value }) => [type, Number(value)])
+  );
+  return {
+    year: parts.year,
+    month: parts.month,
+    day: parts.day,
+    hours: parts.hour,
+    minutes: parts.minute
+  };
+}
+
+function sameLocalTime(a, b) {
+  return (
+    a.year === b.year &&
+    a.month === b.month &&
+    a.day === b.day &&
+    a.hours === b.hours &&
+    a.minutes === b.minutes
+  );
+}
+
+function zonedDateTimeToUtc(date, time, formatter) {
+  const [year, month, day] = date.split('-').map(Number);
+  const local = {
+    year,
+    month,
+    day,
+    ...parseTime(time, `shift time "${time}"`)
+  };
+  const localEpoch = Date.UTC(
+    local.year,
+    local.month - 1,
+    local.day,
+    local.hours,
+    local.minutes
+  );
+  const offsets = new Set();
+
+  for (let hours = -36; hours <= 36; hours += 6) {
+    const sample = new Date(localEpoch + hours * 60 * 60 * 1000);
+    const sampleLocal = localParts(formatter, sample);
+    const representedAsUtc = Date.UTC(
+      sampleLocal.year,
+      sampleLocal.month - 1,
+      sampleLocal.day,
+      sampleLocal.hours,
+      sampleLocal.minutes
+    );
+    offsets.add(representedAsUtc - sample.getTime());
+  }
+
+  const candidates = [...offsets]
+    .map((offset) => new Date(localEpoch - offset))
+    .filter((candidate) => sameLocalTime(localParts(formatter, candidate), local))
+    .sort((a, b) => a - b);
+
+  if (candidates.length === 0) {
+    throw new Error(
+      `${date} ${time} does not exist in the selected time zone because of a clock change`
+    );
+  }
+  return candidates[0];
+}
+
+function escapeText(value) {
+  return String(value)
+    .replaceAll('\\', '\\\\')
+    .replace(/\r\n|\r|\n/g, '\\n')
+    .replaceAll(',', '\\,')
+    .replaceAll(';', '\\;');
+}
+
+function foldLine(line) {
+  const chunks = [];
+  let chunk = '';
+  let bytes = 0;
+  let limit = 75;
+
+  for (const character of line) {
+    const characterBytes = Buffer.byteLength(character, 'utf8');
+    if (bytes + characterBytes > limit) {
+      chunks.push(chunk);
+      chunk = character;
+      bytes = characterBytes;
+      limit = 74;
+    } else {
+      chunk += character;
+      bytes += characterBytes;
+    }
+  }
+  chunks.push(chunk);
+  return chunks.join('\r\n ');
+}
+
+function formatUtc(date) {
+  return date.toISOString().replaceAll('-', '').replaceAll(':', '').replace(/\.\d{3}Z$/, 'Z');
+}
+
+function validateSchema(schema) {
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
+    throw new Error('Input must be a JSON object');
+  }
+
+  const startDate = parseDate(schema.startDate, 'startDate');
+  const endDate = parseDate(schema.endDate, 'endDate');
+  if (startDate > endDate) {
+    throw new Error('startDate must be on or before endDate');
+  }
+  if (typeof schema.timeZone !== 'string' || schema.timeZone.trim() === '') {
+    throw new Error('timeZone must be a non-empty IANA time zone');
+  }
+  const formatter = makeFormatter(schema.timeZone);
+
+  if (typeof schema.location !== 'string' || schema.location.trim() === '') {
+    throw new Error('location must be a non-empty string');
+  }
+  if (!schema.shifts || typeof schema.shifts !== 'object' || Array.isArray(schema.shifts)) {
+    throw new Error('shifts must define each shift type exactly once');
+  }
+  const shiftTypes = Object.keys(schema.shifts);
+  if (
+    shiftTypes.length !== SHIFT_TYPES.length ||
+    SHIFT_TYPES.some((shiftType) => !Object.hasOwn(schema.shifts, shiftType))
+  ) {
+    throw new Error(`shifts must define exactly: ${SHIFT_TYPES.join(', ')}`);
+  }
+  for (const shiftType of SHIFT_TYPES) {
+    const shift = schema.shifts[shiftType];
+    if (!shift || typeof shift !== 'object' || Array.isArray(shift)) {
+      throw new Error(`shifts.${shiftType} must define start and end times`);
+    }
+    parseTime(shift.start, `shifts.${shiftType}.start`);
+    parseTime(shift.end, `shifts.${shiftType}.end`);
+  }
+
+  if (!Array.isArray(schema.pattern) || schema.pattern.length === 0) {
+    throw new Error('pattern must contain at least one week');
+  }
+  schema.pattern.forEach((week, weekIndex) => {
+    if (!Array.isArray(week) || week.length !== 7) {
+      throw new Error(`pattern[${weekIndex}] must contain exactly 7 days`);
+    }
+    week.forEach((shift, dayIndex) => {
+      if (shift !== NON_WORKING_DAY && !SHIFT_TYPES.includes(shift)) {
+        throw new Error(
+          `pattern[${weekIndex}][${dayIndex}] must be ${NON_WORKING_DAY} or one of: ${SHIFT_TYPES.join(', ')}`
+        );
+      }
+    });
+  });
+
+  if (schema.calendarName !== undefined && typeof schema.calendarName !== 'string') {
+    throw new Error('calendarName must be a string');
+  }
+  return { startDate, endDate, formatter };
+}
+
+function eventUid(date, shift, timeZone) {
+  const input = JSON.stringify([date, shift.title, shift.start, shift.end, shift.location, timeZone]);
+  return `${createHash('sha256').update(input).digest('hex')}@shift-calendar`;
+}
+
+export function createCalendar(schema) {
+  const { startDate, endDate, formatter } = validateSchema(schema);
+  const events = [];
+  const totalDays = Math.floor((endDate - startDate) / DAY_MS) + 1;
+
+  for (let offset = 0; offset < totalDays; offset += 1) {
+    const date = addDays(startDate, offset);
+    const dayIndex = offset % 7;
+    const weekIndex = Math.floor(offset / 7) % schema.pattern.length;
+    const shiftType = schema.pattern[weekIndex][dayIndex];
+    if (shiftType === NON_WORKING_DAY) continue;
+
+    const shift = schema.shifts[shiftType];
+    const eventDate = dateString(date);
+    const start = zonedDateTimeToUtc(eventDate, shift.start, formatter);
+    const endDateForEvent =
+      shift.end <= shift.start ? dateString(addDays(date, 1)) : eventDate;
+    const end = zonedDateTimeToUtc(endDateForEvent, shift.end, formatter);
+    if (end <= start) {
+      throw new Error(`Shift on ${eventDate} must end after it starts`);
+    }
+
+    events.push([
+      'BEGIN:VEVENT',
+      `UID:${eventUid(eventDate, { ...shift, title: shiftType, location: schema.location }, schema.timeZone)}`,
+      `DTSTAMP:${formatUtc(new Date())}`,
+      `DTSTART:${formatUtc(start)}`,
+      `DTEND:${formatUtc(end)}`,
+      `SUMMARY:${escapeText(shiftType)}`,
+      `LOCATION:${escapeText(schema.location)}`,
+      `X-SHIFT-TIMEZONE:${escapeText(schema.timeZone)}`,
+      'END:VEVENT'
+    ]);
+  }
+
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Shift Calendar//EN',
+    'CALSCALE:GREGORIAN',
+    `X-WR-CALNAME:${escapeText(schema.calendarName ?? 'Shift Calendar')}`,
+    `X-WR-TIMEZONE:${escapeText(schema.timeZone)}`,
+    ...events.flat(),
+    'END:VCALENDAR'
+  ];
+  return `${lines.map(foldLine).join('\r\n')}\r\n`;
+}

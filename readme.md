@@ -1,0 +1,51 @@
+# Shift Calendar
+
+Generate a single `.ics` file from a repeating multi-week shift schedule. Each
+shift is written as its own event (no recurring iCalendar rules), and the
+calendar includes the configured IANA time zone.
+
+## Requirements
+
+- Node.js 20 or newer
+
+## Usage
+
+```sh
+npm test
+npm start -- sample-schema.json shifts.ics
+```
+
+The output path is optional and defaults to `shifts.ics`:
+
+```sh
+npm start -- sample-schema.json
+```
+
+## Input format
+
+The input is a UTF-8 JSON file with these fields:
+
+- `calendarName` (optional): name shown for the calendar.
+- `timeZone`: an IANA time zone, such as `Europe/Brussels`.
+- `location`: the one location used for all events.
+- `startDate` and `endDate`: inclusive dates in `YYYY-MM-DD` format. The first
+  day of `startDate` is day zero of the first pattern week.
+- `shifts`: define each of the four shift types exactly once: `Dag`, `Vroeg`,
+  `Laat`, and `Nacht`. Each type has a `start` and `end` time in 24-hour
+  `HH:MM` local time.
+- `pattern`: one or more seven-element arrays, one for each week. Array indices
+  run from the first day of the pattern week (`0`) through the following six
+  days (`6`); index `0` corresponds to `startDate`, regardless of its weekday.
+  Each element is one of the four shift names or `Thuis` for a non-working day.
+  `Thuis` days do not create calendar events. Shift times are entered once
+  under `shifts`, and the shared location is entered once under `location`. If
+  a shift's `end` is earlier than or equal to its `start`, the event ends on
+  the following local date; this allows `Nacht` shifts to span two days.
+
+The weeks repeat until `endDate`, including that date. Local shift times are
+converted to UTC instants for the calendar; `X-WR-TIMEZONE` and
+`X-SHIFT-TIMEZONE` retain the selected zone. On an ambiguous local time during
+the autumn clock change, the earlier occurrence is selected. Nonexistent local
+times during the spring clock change are rejected with an error.
+
+See [sample-schema.json](./sample-schema.json) for a complete example.

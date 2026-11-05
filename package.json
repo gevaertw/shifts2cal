@@ -1,0 +1,14 @@
+{
+  "name": "shift-calendar",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Generate an iCalendar file from a repeating shift schedule",
+  "type": "module",
+  "scripts": {
+    "start": "node src/cli.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

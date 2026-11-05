@@ -1,0 +1,119 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createCalendar } from '../src/calendar.js';
+
+function schema(overrides = {}) {
+  return {
+    calendarName: 'Test shifts',
+    timeZone: 'Europe/Brussels',
+    location: 'Ward, B',
+    startDate: '2026-03-27',
+    endDate: '2026-03-30',
+    shifts: {
+      Dag: { start: '08:00', end: '16:00' },
+      Vroeg: { start: '07:00', end: '15:00' },
+      Laat: { start: '14:00', end: '22:00' },
+      Nacht: { start: '22:00', end: '06:00' }
+    },
+    pattern: [
+      ['Dag', 'Nacht', 'Thuis', 'Vroeg', 'Thuis', 'Thuis', 'Thuis']
+    ],
+    ...overrides
+  };
+}
+
+test('creates explicit events from shift names and includes the shared location and timezone', () => {
+  const calendar = createCalendar(schema());
+  assert.match(calendar, /X-WR-TIMEZONE:Europe\/Brussels/);
+  assert.match(calendar, /SUMMARY:Dag/);
+  assert.match(calendar, /LOCATION:Ward\\, B/);
+  assert.equal((calendar.match(/BEGIN:VEVENT/g) ?? []).length, 3);
+  assert.match(calendar, /DTSTART:20260327T070000Z/);
+  assert.match(calendar, /DTEND:20260327T150000Z/);
+  assert.doesNotMatch(calendar, /RRULE/);
+});
+
+test('Nacht spans two local dates and handles daylight-saving time', () => {
+  const calendar = createCalendar(schema());
+  assert.match(calendar, /DTSTART:20260328T210000Z/);
+  assert.match(calendar, /DTEND:20260329T040000Z/);
+});
+
+test('expands a multi-week pattern through the inclusive end date', () => {
+  const input = schema({
+    startDate: '2026-03-27',
+    endDate: '2026-04-04',
+    pattern: [
+      ['Dag', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis'],
+      ['Thuis', 'Vroeg', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis']
+    ]
+  });
+  const calendar = createCalendar(input);
+  assert.equal((calendar.match(/BEGIN:VEVENT/g) ?? []).length, 2);
+  assert.match(calendar, /SUMMARY:Dag/);
+  assert.match(calendar, /SUMMARY:Vroeg/);
+  assert.match(calendar, /DTSTART:20260404T050000Z/);
+});
+
+test('rejects invalid date ranges, patterns, shift types, and nonexistent local clock times', () => {
+  assert.throws(() => createCalendar(schema({ startDate: '2026-02-30' })), /valid calendar date/);
+  assert.throws(() => createCalendar(schema({ endDate: '2026-03-26' })), /on or before/);
+  assert.throws(
+    () => createCalendar(schema({ pattern: [['Dag', 'Thuis']] })),
+    /exactly 7 days/
+  );
+  assert.throws(
+    () => createCalendar(schema({ pattern: [['Day', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis']] })),
+    /must be Thuis or one of: Dag, Vroeg, Laat, Nacht/
+  );
+  assert.throws(
+    () => createCalendar(schema({ shifts: { Dag: { start: '8:00', end: '16:00' } } })),
+    /must define exactly/
+  );
+
+  const daylightSavingGap = schema({
+    startDate: '2026-03-29',
+    endDate: '2026-03-29',
+    shifts: {
+      Dag: { start: '02:30', end: '04:00' },
+      Vroeg: { start: '07:00', end: '15:00' },
+      Laat: { start: '14:00', end: '22:00' },
+      Nacht: { start: '22:00', end: '06:00' }
+    },
+    pattern: [['Dag', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis']]
+  });
+  assert.throws(() => createCalendar(daylightSavingGap), /does not exist/);
+});
+
+test('folds long UTF-8 lines without exceeding iCalendar byte limits', () => {
+  const longLocation = 'Nursing ward '.repeat(12) + 'é';
+  const calendar = createCalendar(schema({
+    startDate: '2026-03-27',
+    endDate: '2026-03-27',
+    location: longLocation,
+    pattern: [['Dag', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis']]
+  }));
+  for (const line of calendar.split('\r\n')) {
+    assert.ok(Buffer.byteLength(line, 'utf8') <= 75);
+  }
+});
+
+test('escapes embedded line breaks in the shared location', () => {
+  const calendar = createCalendar(schema({
+    startDate: '2026-03-27',
+    endDate: '2026-03-27',
+    location: 'Ward\r\nSouth',
+    pattern: [['Dag', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis']]
+  }));
+  assert.match(calendar, /LOCATION:Ward\\nSouth/);
+  assert.equal((calendar.match(/BEGIN:VEVENT/g) ?? []).length, 1);
+});
+
+test('Thuis days never create calendar events', () => {
+  const calendar = createCalendar(schema({
+    startDate: '2026-03-27',
+    endDate: '2026-03-30',
+    pattern: [['Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis']]
+  }));
+  assert.equal((calendar.match(/BEGIN:VEVENT/g) ?? []).length, 0);
+});
