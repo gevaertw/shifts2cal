@@ -28,6 +28,10 @@ The input is a UTF-8 JSON file with these fields:
 - `calendarName` (optional): name shown for the calendar.
 - `timeZone`: an IANA time zone, such as `Europe/Brussels`.
 - `location`: the one location used for all events.
+- `notificationMinutes` (optional): minutes before each shift to show a
+  reminder, such as `15`. Use `0` for a reminder at the shift start. Leave it
+  blank, set it to `null`, or omit it to disable reminders. Generated events
+  include Apple's no-default-alarm marker when no reminder is configured.
 - `startDate` and `endDate`: inclusive dates in `YYYY-MM-DD` format. The first
   day of `startDate` is day zero of the first pattern week.
 - `shifts`: define each of the four shift types exactly once: `Dag`, `Vroeg`,

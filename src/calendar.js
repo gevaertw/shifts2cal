@@ -214,7 +214,24 @@ function validateSchema(schema) {
   if (schema.calendarName !== undefined && typeof schema.calendarName !== 'string') {
     throw new Error('calendarName must be a string');
   }
-  return { startDate, endDate, formatter };
+  const notificationMinutes = schema.notificationMinutes;
+  if (
+    notificationMinutes !== undefined &&
+    notificationMinutes !== null &&
+    notificationMinutes !== '' &&
+    (!Number.isInteger(notificationMinutes) || notificationMinutes < 0)
+  ) {
+    throw new Error('notificationMinutes must be a non-negative integer, blank, or null');
+  }
+  return {
+    startDate,
+    endDate,
+    formatter,
+    notificationMinutes:
+      notificationMinutes === '' || notificationMinutes === null
+        ? undefined
+        : notificationMinutes
+  };
 }
 
 function eventUid(date, shift, timeZone) {
@@ -223,7 +240,7 @@ function eventUid(date, shift, timeZone) {
 }
 
 export function createCalendar(schema) {
-  const { startDate, endDate, formatter } = validateSchema(schema);
+  const { startDate, endDate, formatter, notificationMinutes } = validateSchema(schema);
   const events = [];
   const totalDays = Math.floor((endDate - startDate) / DAY_MS) + 1;
 
@@ -253,6 +270,16 @@ export function createCalendar(schema) {
       `SUMMARY:${escapeText(shiftType)}`,
       `LOCATION:${escapeText(schema.location)}`,
       `X-SHIFT-TIMEZONE:${escapeText(schema.timeZone)}`,
+      'X-APPLE-DEFAULT-ALARM:FALSE',
+      ...(notificationMinutes === undefined
+        ? []
+        : [
+            'BEGIN:VALARM',
+            `TRIGGER:${notificationMinutes === 0 ? 'PT0M' : `-PT${notificationMinutes}M`}`,
+            'ACTION:DISPLAY',
+            `DESCRIPTION:${escapeText(shiftType)}`,
+            'END:VALARM'
+          ]),
       'END:VEVENT'
     ]);
   }

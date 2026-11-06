@@ -2,6 +2,7 @@
   "calendarName": "Sample Work Schedule",
   "timeZone": "Europe/Brussels",
   "location": "Sample Location",
+  "notificationMinutes": 30,
   "startDate": "2027-03-01",
   "endDate": "2027-04-25",
   "shifts": {

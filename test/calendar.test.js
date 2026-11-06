@@ -117,3 +117,38 @@ test('Thuis days never create calendar events', () => {
   }));
   assert.equal((calendar.match(/BEGIN:VEVENT/g) ?? []).length, 0);
 });
+
+test('adds a display reminder the configured number of minutes before each shift', () => {
+  const calendar = createCalendar(schema({
+    startDate: '2026-03-27',
+    endDate: '2026-03-27',
+    pattern: [['Dag', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis']],
+    notificationMinutes: 15
+  }));
+  assert.match(calendar, /BEGIN:VALARM\r\nTRIGGER:-PT15M\r\nACTION:DISPLAY\r\nDESCRIPTION:Dag\r\nEND:VALARM/);
+});
+
+test('supports an on-time reminder and omits reminders for blank, null, or missing values', () => {
+  const eventSchema = {
+    startDate: '2026-03-27',
+    endDate: '2026-03-27',
+    pattern: [['Dag', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis']]
+  };
+  const onTimeCalendar = createCalendar(schema({ ...eventSchema, notificationMinutes: 0 }));
+  assert.match(onTimeCalendar, /TRIGGER:PT0M/);
+
+  for (const notificationMinutes of ['', null, undefined]) {
+    const calendar = createCalendar(schema({ ...eventSchema, notificationMinutes }));
+    assert.doesNotMatch(calendar, /BEGIN:VALARM/);
+    assert.match(calendar, /X-APPLE-DEFAULT-ALARM:FALSE/);
+  }
+});
+
+test('rejects invalid notification minute values', () => {
+  for (const notificationMinutes of [-1, 1.5, '15']) {
+    assert.throws(
+      () => createCalendar(schema({ notificationMinutes })),
+      /notificationMinutes must be a non-negative integer/
+    );
+  }
+});
