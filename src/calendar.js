@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const SHIFT_TYPES = ['Dag', 'Vroeg', 'Laat', 'Nacht'];
 const NON_WORKING_DAY = 'Thuis';
 
 function parseDate(value, label) {
@@ -177,16 +176,19 @@ function validateSchema(schema) {
     throw new Error('location must be a non-empty string');
   }
   if (!schema.shifts || typeof schema.shifts !== 'object' || Array.isArray(schema.shifts)) {
-    throw new Error('shifts must define each shift type exactly once');
+    throw new Error('shifts must be a non-empty object');
   }
   const shiftTypes = Object.keys(schema.shifts);
-  if (
-    shiftTypes.length !== SHIFT_TYPES.length ||
-    SHIFT_TYPES.some((shiftType) => !Object.hasOwn(schema.shifts, shiftType))
-  ) {
-    throw new Error(`shifts must define exactly: ${SHIFT_TYPES.join(', ')}`);
+  if (shiftTypes.length === 0) {
+    throw new Error('shifts must define at least one shift');
   }
-  for (const shiftType of SHIFT_TYPES) {
+  for (const shiftType of shiftTypes) {
+    if (shiftType.trim() === '') {
+      throw new Error('shift names must be non-empty strings');
+    }
+    if (shiftType === NON_WORKING_DAY) {
+      throw new Error(`"${NON_WORKING_DAY}" is reserved for non-working days and cannot be a shift name`);
+    }
     const shift = schema.shifts[shiftType];
     if (!shift || typeof shift !== 'object' || Array.isArray(shift)) {
       throw new Error(`shifts.${shiftType} must define start and end times`);
@@ -203,9 +205,10 @@ function validateSchema(schema) {
       throw new Error(`pattern[${weekIndex}] must contain exactly 7 days`);
     }
     week.forEach((shift, dayIndex) => {
-      if (shift !== NON_WORKING_DAY && !SHIFT_TYPES.includes(shift)) {
+      if (shift !== NON_WORKING_DAY && !Object.hasOwn(schema.shifts, shift)) {
         throw new Error(
-          `pattern[${weekIndex}][${dayIndex}] must be ${NON_WORKING_DAY} or one of: ${SHIFT_TYPES.join(', ')}`
+          `Shift "${shift}" in pattern[${weekIndex}][${dayIndex}] is not defined in shifts. ` +
+          `Available shifts: ${shiftTypes.join(', ')}`
         );
       }
     });

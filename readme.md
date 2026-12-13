@@ -34,13 +34,15 @@ The input is a UTF-8 JSON file with these fields:
   include Apple's no-default-alarm marker when no reminder is configured.
 - `startDate` and `endDate`: inclusive dates in `YYYY-MM-DD` format. The first
   day of `startDate` is day zero of the first pattern week.
-- `shifts`: define each of the four shift types exactly once: `Dag`, `Vroeg`,
-  `Laat`, and `Nacht`. Each type has a `start` and `end` time in 24-hour
-  `HH:MM` local time.
+- `shifts`: an object defining the shift names used by this schedule. Names are
+  dynamic and can be added or removed, for example `Dag`, `Vroeg1`, or
+  `Nacht`. Each named shift has a `start` and `end` time in 24-hour `HH:MM`
+  local time. `Thuis` is reserved for non-working days and cannot be a shift name.
 - `pattern`: one or more seven-element arrays, one for each week. Array indices
   run from the first day of the pattern week (`0`) through the following six
   days (`6`); index `0` corresponds to `startDate`, regardless of its weekday.
-  Each element is one of the four shift names or `Thuis` for a non-working day.
+  Each element is one of the names defined under `shifts` or `Thuis` for a
+  non-working day.
   `Thuis` days do not create calendar events. Shift times are entered once
   under `shifts`, and the shared location is entered once under `location`. If
   a shift's `end` is earlier than or equal to its `start`, the event ends on

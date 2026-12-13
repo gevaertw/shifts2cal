@@ -24,3 +24,10 @@ looking at the input file it needs to be more simple.
 - The location is always the same, it has to be entered only once in the input file
 - Use "Thuis" as the pattern value for a non-working day; do not create a calendar event for it.
 
+# Feature01:  Dynamic shift names
+- Error: shifts must define exactly: Dag, Vroeg, Laat, Nacht
+
+- I have new shift names, they can change over time, I can add or remove some new ones over time.
+- Dynamically read the shift names form ' "shifts": {} ' in the input file instead of hardcoded expecting them
+- Continue to use the pattern to create the calender, the ' "pattern" {} ' contains the shifts pattern, and uses the names from the shifts
+- Create a user friendly error if a shift in the pattern is not defined early on.

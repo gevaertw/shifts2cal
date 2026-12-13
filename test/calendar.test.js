@@ -64,11 +64,11 @@ test('rejects invalid date ranges, patterns, shift types, and nonexistent local 
   );
   assert.throws(
     () => createCalendar(schema({ pattern: [['Day', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis']] })),
-    /must be Thuis or one of: Dag, Vroeg, Laat, Nacht/
+    /Shift "Day".*pattern\[0\]\[0\].*not defined in shifts.*Available shifts: Dag, Vroeg, Laat, Nacht/
   );
   assert.throws(
-    () => createCalendar(schema({ shifts: { Dag: { start: '8:00', end: '16:00' } } })),
-    /must define exactly/
+    () => createCalendar(schema({ shifts: {} })),
+    /shifts must define at least one shift/
   );
 
   const daylightSavingGap = schema({
@@ -151,4 +151,36 @@ test('rejects invalid notification minute values', () => {
       /notificationMinutes must be a non-negative integer/
     );
   }
+});
+
+test('supports dynamic shift names added or removed by the input', () => {
+  const input = schema({
+    startDate: '2026-03-27',
+    endDate: '2026-03-29',
+    shifts: {
+      Ochtend: { start: '06:30', end: '14:30' },
+      Standby: { start: '18:00', end: '23:00' }
+    },
+    pattern: [
+      ['Ochtend', 'Standby', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis']
+    ]
+  });
+
+  const calendar = createCalendar(input);
+  assert.match(calendar, /SUMMARY:Ochtend/);
+  assert.match(calendar, /SUMMARY:Standby/);
+  assert.equal((calendar.match(/BEGIN:VEVENT/g) ?? []).length, 2);
+  assert.doesNotMatch(calendar, /SUMMARY:Dag/);
+});
+
+test('reports a friendly error when a pattern shift is not defined', () => {
+  assert.throws(
+    () => createCalendar(schema({
+      shifts: {
+        Ochtend: { start: '06:30', end: '14:30' }
+      },
+      pattern: [['Onbekend', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis', 'Thuis']]
+    })),
+    /Shift "Onbekend".*pattern\[0\]\[0\].*not defined in shifts.*Available shifts: Ochtend/
+  );
 });
